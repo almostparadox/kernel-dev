@@ -192,3 +192,47 @@ def test_engine_factory_does_not_reuse_a_closed_engine():
     source = "".join("".join(c["source"]) for c in nb["cells"])
     assert "def _engine_for(rung):" in source
     assert "_CURRENT" not in source, "a cached adapter outlives close()"
+
+
+def test_vllm_engine_enables_request_stats():
+    """LLM() defaults disable_log_stats=True and then out.metrics is None."""
+    nb = json.loads((PROJ / "ladder.ipynb").read_text())
+    source = "".join("".join(c["source"]) for c in nb["cells"])
+    assert "disable_log_stats=False" in source
+    assert "first_token_latency" in source
+    for stale in ("first_token_time", "finished_time"):
+        assert stale not in source, f"dead vLLM field {stale} still read"
+
+
+def test_adapter_refuses_to_estimate_when_stats_are_missing():
+    """The 1.3 ms TPOT in the v8 run was a wall-clock guess after metrics came back None."""
+    nb = json.loads((PROJ / "ladder.ipynb").read_text())
+    source = "".join("".join(c["source"]) for c in nb["cells"])
+    assert "RequestStateStats" in source
+    assert "WARNING: vLLM metrics unavailable" not in source
+    assert "raise RuntimeError" in source
+
+
+def test_notebook_engine_reports_peak_vram():
+    nb = json.loads((PROJ / "ladder.ipynb").read_text())
+    source = "".join("".join(c["source"]) for c in nb["cells"])
+    assert "peak_vram_mb" in source
+    assert "max_memory_allocated" in source
+
+
+def test_notebook_has_hf_engine_for_r0_r1():
+    nb = json.loads((PROJ / "ladder.ipynb").read_text())
+    source = "".join("".join(c["source"]) for c in nb["cells"])
+    assert "class HFEngine" in source
+    assert "use_cache=self.static_batch" in source, "R0 must run without KV-cache reuse"
+    assert 'engine_kwargs(rung, MODEL).get("engine") == "hf"' in source
+
+
+def test_sweep_call_uses_per_profile_output_budget():
+    """max_tokens=128 was hardcoded across every profile; the budget belongs to the profile."""
+    nb = json.loads((PROJ / "ladder.ipynb").read_text())
+    source = "".join("".join(c["source"]) for c in nb["cells"])
+    marker = "results_written = sweep("
+    assert marker in source
+    call = source.split(marker, 1)[1].split(")", 1)[0]
+    assert "max_tokens" not in call

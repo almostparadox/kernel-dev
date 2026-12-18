@@ -34,3 +34,28 @@ def test_hash_is_stable_and_profile_specific():
 def test_unknown_profile_raises():
     with pytest.raises(KeyError):
         prompts.build_profile("C-nope")
+
+
+def test_render_conversation_includes_every_turn_and_role():
+    conv = prompts.build_profile("B-8turn")[0]
+    text = prompts.render_conversation(conv)
+    assert text.startswith("SYSTEM:\n")
+    assert "Turn 1." in text and "Turn 8." in text
+    assert "ASSISTANT:\nTurn 1 finding" in text
+    assert text.endswith("ASSISTANT:\n")
+
+
+def test_render_single_turn_keeps_the_system_turn():
+    conv = prompts.build_profile("A-512-256")[0]
+    text = prompts.render_conversation(conv)
+    assert text.startswith("SYSTEM:\n")
+    assert "USER:\n" in text
+    assert text.endswith("ASSISTANT:\n")
+
+
+def test_output_budget_matches_the_profile_name():
+    assert prompts.output_budget("A-512-256") == 256
+    assert prompts.output_budget("A-4096-128") == 128
+    assert prompts.output_budget("B-8turn") == 512
+    with pytest.raises(KeyError):
+        prompts.output_budget("C-nope")

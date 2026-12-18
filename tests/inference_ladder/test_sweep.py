@@ -13,30 +13,30 @@ from ladder import sweep
 
 
 class FakeGen:
-    def __init__(self, token_ids, ttft_ms, per_token_ms):
+    def __init__(self, token_ids, ttft_ms, tpot_ms, wall_ms):
         self.token_ids = list(token_ids)
         self.ttft_ms = ttft_ms
-        self.per_token_ms = list(per_token_ms)
+        self.tpot_ms = tpot_ms
+        self.wall_ms = wall_ms
 
 
 class FakeEngine:
     """Deterministic engine. `oom_at` call index raises CUDA OOM instead."""
 
-    def __init__(self, ttft=100.0, tpot=20.0, ntok=4, tokens=None, oom_at=None):
+    def __init__(self, ttft=100.0, tpot=20.0, ntok=4, tokens=None, oom_at=None, peak_vram_mb=0):
         self.ttft, self.tpot, self.ntok = ttft, tpot, ntok
         self.tokens = tokens if tokens is not None else list(range(ntok))
         self.oom_at = oom_at
         self.calls = 0
+        self.peak_vram_mb = peak_vram_mb
 
     def generate(self, prompts, max_tokens):
         self.calls += 1
         if self.oom_at is not None and self.calls >= self.oom_at:
             raise RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
         ids = self.tokens[:max_tokens]
-        return [
-            FakeGen(ids, self.ttft, [self.tpot] * max(1, len(ids) - 1))
-            for _ in prompts
-        ]
+        wall_ms = self.ttft + self.tpot * max(0, len(ids) - 1)
+        return [FakeGen(ids, self.ttft, self.tpot, wall_ms) for _ in prompts]
 
 
 class DriftingEngine(FakeEngine):
@@ -64,6 +64,80 @@ def test_run_config_reports_metrics_and_run_count():
     assert metrics["tpot_ms"]["p50"] == pytest.approx(20.0)
     assert metrics["output_tokens_per_s"] > 0
     assert metrics["runs"] == 5
+
+
+def test_aggregate_throughput_divides_by_batch_wall():
+    """8 concurrent requests x 4 tokens in 100 ms wall = 320 tok/s, not 8x per-request latency."""
+    gens = [FakeGen([1, 2, 3, 4], 10.0, 5.0, 100.0) for _ in range(8)]
+    agg = sweep._aggregate(gens)
+    assert agg["output_tokens_per_s"] == pytest.approx(320.0)
+
+
+def test_aggregate_goodput_counts_only_requests_meeting_slo():
+    good = FakeGen([1, 2, 3], 1000.0, 20.0, 500.0)
+    slow = FakeGen([1, 2, 3], 1000.0, 80.0, 500.0)  # TPOT 80 ms > 50 ms SLO
+    agg = sweep._aggregate([good, good, slow, good])
+    assert agg["goodput_rps"] == pytest.approx(3 / 0.5)
+
+
+def test_tpot_percentiles_come_from_per_request_means():
+    gens = [FakeGen([1, 2, 3], 100.0, t, 100.0) for t in (10.0, 20.0, 30.0, 40.0)]
+    agg = sweep._aggregate(gens)
+    assert agg["tpot_p50"] == pytest.approx(25.0)
+
+
+def test_result_carries_goodput_peak_vram_and_achieved_bandwidth(tmp_path):
+    factory = lambda rung: FakeEngine(ttft=100.0, tpot=20.0, ntok=4, peak_vram_mb=11000)  # noqa: E731
+    sweep.sweep(
+        engine_factory=factory,
+        out_root=tmp_path,
+        rungs=("R2",),
+        profiles=("A-512-256",),
+        concurrencies=(1,),
+    )
+    result = json.loads(next(tmp_path.glob("*R2*.json")).read_text())
+    assert result["peak_vram_mb"] == 11000
+    assert result["goodput_rps"] > 0
+    assert result["achieved_bw_gbps"] == pytest.approx(3_087_428_608 / (20.0 / 1000.0) / 1e9)
+    assert result["runner"]["capability"] == [7, 5]
+
+
+def test_sweep_renders_the_whole_conversation(tmp_path):
+    seen = []
+
+    class RecordingEngine(FakeEngine):
+        def generate(self, prompts, max_tokens):
+            seen.extend(prompts)
+            return super().generate(prompts, max_tokens)
+
+    sweep.sweep(
+        engine_factory=lambda rung: RecordingEngine(),
+        out_root=tmp_path,
+        rungs=("R2",),
+        profiles=("B-8turn",),
+        concurrencies=(1,),
+    )
+    assert seen, "engine was never called"
+    assert "Turn 1." in seen[0] and "Turn 8." in seen[0], "history must not be dropped"
+    assert "SYSTEM" in seen[0]
+
+
+def test_sweep_uses_each_profiles_output_budget(tmp_path):
+    budgets = set()
+
+    class RecordingEngine(FakeEngine):
+        def generate(self, prompts, max_tokens):
+            budgets.add(max_tokens)
+            return super().generate(prompts, max_tokens)
+
+    sweep.sweep(
+        engine_factory=lambda rung: RecordingEngine(),
+        out_root=tmp_path,
+        rungs=("R2",),
+        profiles=("A-512-256", "A-4096-128"),
+        concurrencies=(1,),
+    )
+    assert budgets == {256, 128}
 
 
 def test_sweep_writes_each_config_and_stops_on_oom(tmp_path):
@@ -112,8 +186,12 @@ def test_oom_stops_remaining_concurrencies(tmp_path):
     assert c4["stopped_reason"] == "not_run_after_oom"
 
 
-def test_oom_stops_remaining_rungs(tmp_path):
-    factory = lambda rung: FakeEngine(oom_at=1)  # noqa: E731 - first call OOMs
+def test_oom_does_not_stop_later_rungs(tmp_path):
+    def factory(rung):
+        if rung == "R2":
+            return FakeEngine(oom_at=1)
+        return FakeEngine()
+
     sweep.sweep(
         engine_factory=factory,
         out_root=tmp_path,
@@ -121,8 +199,66 @@ def test_oom_stops_remaining_rungs(tmp_path):
         profiles=("A-512-256",),
         concurrencies=(1,),
     )
+    r2 = json.loads(next(p for p in tmp_path.glob("*R2*.json")).read_text())
     r3 = json.loads(next(p for p in tmp_path.glob("*R3*.json")).read_text())
-    assert r3["stopped_reason"] == "not_run_after_oom"
+    assert r2["stopped_reason"] == "oom"
+    assert r3["stopped_reason"] is None, "an OOM stops its own row, not the ladder"
+
+
+def test_oom_stops_only_its_row_not_the_next_profile(tmp_path):
+    created = {"n": 0}
+
+    def factory(rung):
+        created["n"] += 1
+        return FakeEngine(oom_at=1 if created["n"] == 1 else None)
+
+    sweep.sweep(
+        engine_factory=factory,
+        out_root=tmp_path,
+        rungs=("R2",),
+        profiles=("A-512-256", "A-4096-128"),
+        concurrencies=(1,),
+    )
+    short = json.loads(next(p for p in tmp_path.glob("*A-512-256*.json")).read_text())
+    long_ = json.loads(next(p for p in tmp_path.glob("*A-4096-128*.json")).read_text())
+    assert short["stopped_reason"] == "oom"
+    assert long_["stopped_reason"] is None, "a dead row must not poison the next profile"
+
+
+def test_slo_breach_stops_the_row_but_not_later_rungs(tmp_path):
+    def factory(rung):
+        if rung == "R2":
+            return FakeEngine(ttft=100.0, tpot=120.0)  # 120 ms > 2 x 50 ms SLO
+        return FakeEngine()
+
+    sweep.sweep(
+        engine_factory=factory,
+        out_root=tmp_path,
+        rungs=("R2", "R3"),
+        profiles=("A-512-256",),
+        concurrencies=(1, 2),
+    )
+    c1 = json.loads(next(p for p in tmp_path.glob("*R2*c1.json")).read_text())
+    c2 = json.loads(next(p for p in tmp_path.glob("*R2*c2.json")).read_text())
+    assert c1["stopped_reason"] == "slo_2x_breach"
+    assert c2["stopped_reason"] == "not_run_after_slo_breach"
+    r3 = json.loads(next(p for p in tmp_path.glob("*R3*c1.json")).read_text())
+    assert r3["stopped_reason"] is None
+
+
+def test_ttft_breach_stops_the_row_too(tmp_path):
+    factory = lambda rung: FakeEngine(ttft=5000.0, tpot=5.0)  # noqa: E731 - 5000 > 2 x 2000 ms
+    sweep.sweep(
+        engine_factory=factory,
+        out_root=tmp_path,
+        rungs=("R2",),
+        profiles=("A-512-256",),
+        concurrencies=(1, 2),
+    )
+    c1 = json.loads(next(p for p in tmp_path.glob("*R2*c1.json")).read_text())
+    c2 = json.loads(next(p for p in tmp_path.glob("*R2*c2.json")).read_text())
+    assert c1["stopped_reason"] == "slo_2x_breach", "TTFT > 2 x SLO is a breach too"
+    assert c2["stopped_reason"] == "not_run_after_slo_breach"
 
 
 def test_bit_identity_violation_names_the_prompt(tmp_path):
