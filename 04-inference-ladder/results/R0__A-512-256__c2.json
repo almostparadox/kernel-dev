@@ -5,7 +5,7 @@
   "output_tokens_per_s": 0.0,
   "peak_vram_mb": 0,
   "profile": "A-512-256",
-  "prompt_set_sha256": "dfd3b8046b252dcdf174bdf16cf58c4a727793721b36bdbcdce6eb3f447353a1",
+  "prompt_set_sha256": "1c4d6ccd521cd204d13366d6f777baaa45535058ae93ac0955c681ba27c75802",
   "rung": "R0",
   "runner": {
     "capability": [

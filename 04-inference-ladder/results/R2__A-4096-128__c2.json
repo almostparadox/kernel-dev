@@ -1,11 +1,11 @@
 {
-  "achieved_bw_gbps": 0.0,
+  "achieved_bw_gbps": 72.04943234717304,
   "concurrency": 2,
   "goodput_rps": 0.0,
-  "output_tokens_per_s": 0.0,
-  "peak_vram_mb": 0,
+  "output_tokens_per_s": 24.19661751353357,
+  "peak_vram_mb": 12391,
   "profile": "A-4096-128",
-  "prompt_set_sha256": "40bec116dcebed2e7625af3e2c1964475abbea55f4c9cc3f7170c78281a4559a",
+  "prompt_set_sha256": "b03d13ed019a5e0152d7164881a32e3403c39a88e4e364926cdc50c1ba8e9426",
   "rung": "R2",
   "runner": {
     "capability": [
@@ -16,14 +16,19 @@
     "model": "Qwen/Qwen2.5-1.5B-Instruct"
   },
   "runs": 5,
-  "stopped_reason": "not_run_after_slo_breach",
+  "stopped_reason": "slo_2x_breach",
   "tpot_ms": {
-    "p50": 0.0,
-    "p95": 0.0
+    "p50": 42.85153272440931,
+    "p50_iqr": 0.5609878779509216,
+    "p95": 54.927699495276926,
+    "p95_iqr": 0.8870739149590889
   },
   "ttft_ms": {
-    "p50": 0.0,
-    "p95": 0.0,
-    "p99": 0.0
+    "p50": 5093.840479850769,
+    "p50_iqr": 149.4373083114624,
+    "p95": 6610.186040401459,
+    "p95_iqr": 195.54587602615356,
+    "p99": 6744.972312450409,
+    "p99_iqr": 199.64441537857056
   }
 }
