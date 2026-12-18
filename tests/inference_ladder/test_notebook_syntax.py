@@ -259,3 +259,11 @@ def test_hf_stamp_synchronizes_the_device():
     assert "synchronize" in chunk, "the stamp criteria must sync before stamping"
     j = source.index("def _generate_batch")
     assert "synchronize" in source[j : j + 2500], "wall time must be read after a sync"
+
+
+def test_r6_uses_the_official_awq_checkpoint():
+    """R6 = W4A16 AWQ weights; the vendor ships them, so no in-session quantization."""
+    nb = json.loads((PROJ / "ladder.ipynb").read_text())
+    source = "".join("".join(c["source"]) for c in nb["cells"])
+    assert 'MODEL_AWQ = "Qwen/Qwen2.5-1.5B-Instruct-AWQ"' in source
+    assert 'accepted.get("quantization") == "awq"' in source
