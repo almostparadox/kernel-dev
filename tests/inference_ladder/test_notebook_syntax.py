@@ -244,3 +244,18 @@ def test_sweep_call_uses_per_profile_output_budget():
     assert marker in source
     call = source.split(marker, 1)[1].split(")", 1)[0]
     assert "max_tokens" not in call
+
+
+def test_hf_stamp_synchronizes_the_device():
+    """CUDA launches are async: a stamp without a sync is launch time, not token time.
+
+    Without the sync R0 on the 4,791-token profile reported TTFT 100.8 ms —
+    ~15 TFLOP of prefill on a 65 TFLOPS T4, which is not physical.
+    """
+    nb = json.loads((PROJ / "ladder.ipynb").read_text())
+    source = "".join("".join(c["source"]) for c in nb["cells"])
+    i = source.index("class _StampCriteria")
+    chunk = source[i : i + 600]
+    assert "synchronize" in chunk, "the stamp criteria must sync before stamping"
+    j = source.index("def _generate_batch")
+    assert "synchronize" in source[j : j + 2500], "wall time must be read after a sync"
