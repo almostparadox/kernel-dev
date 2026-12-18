@@ -1,0 +1,34 @@
+{
+  "achieved_bw_gbps": 105.37177249796825,
+  "concurrency": 4,
+  "goodput_rps": 0.24905291579894867,
+  "output_tokens_per_s": 127.51509288906172,
+  "peak_vram_mb": 12317,
+  "profile": "B-8turn",
+  "prompt_set_sha256": "e18afada46c80f8da1c70943ffbb018a0edc3ab9d41056657e9bd550f6a90345",
+  "rung": "R2",
+  "runner": {
+    "capability": [
+      7,
+      5
+    ],
+    "gpu": "Tesla T4",
+    "model": "Qwen/Qwen2.5-1.5B-Instruct"
+  },
+  "runs": 5,
+  "stopped_reason": null,
+  "tpot_ms": {
+    "p50": 29.300338551859614,
+    "p50_iqr": 0.6506411702548469,
+    "p95": 30.63877736536252,
+    "p95_iqr": 0.6086831051364712
+  },
+  "ttft_ms": {
+    "p50": 1062.8188848495483,
+    "p50_iqr": 32.964110374450684,
+    "p95": 1067.9021835327148,
+    "p95_iqr": 33.857595920562744,
+    "p99": 1068.3869552612305,
+    "p99_iqr": 33.93521547317505
+  }
+}
