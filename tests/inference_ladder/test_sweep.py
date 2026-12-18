@@ -377,3 +377,43 @@ def test_integrity_rung_compares_against_tokens_captured_in_the_same_run(tmp_pat
             concurrencies=(1,),
         )
     assert "bit-identity" in str(exc.value)
+
+
+def test_integrity_rung_compares_against_its_predecessor_not_the_first_rung(tmp_path):
+    """R3 must be held to R2, not to R0 — different engines can tokenise differently.
+
+    v15 died because captured[profile] was set by R0 (HF transformers) and never
+    refreshed, so CUDA-graph tokens were compared against transformers tokens.
+    """
+
+    def factory(rung):
+        if rung == "R0":
+            return FakeEngine(tokens=[9, 9, 9])
+        return FakeEngine(tokens=[1, 2, 3])  # R2 and R3 agree; R0 differs
+
+    written = sweep.sweep(
+        engine_factory=factory,
+        out_root=tmp_path,
+        rungs=("R0", "R2", "R3"),
+        profiles=("A-512-256",),
+        concurrencies=(1,),
+    )
+    assert len(written) == 3
+
+
+def test_integrity_rung_fails_when_it_matches_an_older_rung_but_not_its_predecessor(tmp_path):
+    def factory(rung):
+        if rung == "R0":
+            return FakeEngine(tokens=[1, 2, 3])
+        if rung == "R2":
+            return FakeEngine(tokens=[4, 5, 6])
+        return FakeEngine(tokens=[1, 2, 3])  # equals R0, not R2
+
+    with pytest.raises(AssertionError, match="R3"):
+        sweep.sweep(
+            engine_factory=factory,
+            out_root=tmp_path,
+            rungs=("R0", "R2", "R3"),
+            profiles=("A-512-256",),
+            concurrencies=(1,),
+        )
