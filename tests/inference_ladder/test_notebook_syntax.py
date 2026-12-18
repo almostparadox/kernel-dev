@@ -218,6 +218,14 @@ def test_notebook_engine_reports_peak_vram():
     source = "".join("".join(c["source"]) for c in nb["cells"])
     assert "peak_vram_mb" in source
     assert "max_memory_allocated" in source
+    assert "nvidia-smi" in source, "vLLM runs the engine in a child; sample device memory"
+
+
+def test_hf_engine_uses_transformers_5_dtype_kwarg():
+    nb = json.loads((PROJ / "ladder.ipynb").read_text())
+    source = "".join("".join(c["source"]) for c in nb["cells"])
+    assert "dtype=torch.float16" in source
+    assert "torch_dtype=" not in source, "removed in transformers 5 (vLLM 0.34 pins >=5.16)"
 
 
 def test_notebook_has_hf_engine_for_r0_r1():
