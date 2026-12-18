@@ -59,3 +59,21 @@ def test_output_budget_matches_the_profile_name():
     assert prompts.output_budget("B-8turn") == 512
     with pytest.raises(KeyError):
         prompts.output_budget("C-nope")
+
+
+def test_nominal_isl_matches_the_profile_name():
+    """The profile names promise ISL 512 and 4096; measure them with the real tokenizer.
+
+    The first cut built 695 and 4,791 tokens — a reader who counts would find the
+    name lying by 36%.
+    """
+    pytest.importorskip("transformers")
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-1.5B-Instruct")
+    short = prompts.render_conversation(prompts.build_profile("A-512-256")[0])
+    long_ = prompts.render_conversation(prompts.build_profile("A-4096-128")[0])
+    n_short = len(tok(short)["input_ids"])
+    n_long = len(tok(long_)["input_ids"])
+    assert abs(n_short - 512) <= 4, f"A-512-256 is {n_short} tokens"
+    assert abs(n_long - 4096) <= 8, f"A-4096-128 is {n_long} tokens"
